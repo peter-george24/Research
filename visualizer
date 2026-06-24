@@ -1,0 +1,108 @@
+import argparse
+import math
+import webbrowser
+from pathlib import Path
+
+import folium
+from folium.plugins import MarkerCluster
+import pandas as pd
+
+
+def load_crashes(csv_path: Path, max_points: int):
+    """
+    Read the crash CSV in chunks so we don't run out of memory.
+    We only grab the four columns we actually need, and skip any
+    rows where the coordinates are missing or invalid.
+    """ 
+    if not csv_path.exists():
+        raise FileNotFoundError(f"Can't find the file: {csv_path}")
+
+    needed_columns = ["LATITUDE", "LONGITUDE", "CRASH_DATE", "MOST_SEVERE_INJURY"]
+    crashes = []
+
+    print(f"Reading {csv_path.name} ...")
+
+    for chunk in pd.read_csv(csv_path, usecols=needed_columns, chunksize=100_000, low_memory=False):
+        # Throw away rows that don't have coordinates
+        chunk = chunk.dropna(subset=["LATITUDE", "LONGITUDE"])
+        chunk = chunk.astype({"LATITUDE": float, "LONGITUDE": float}, errors="ignore")
+
+        for _, row in chunk.iterrows():
+            lat = row["LATITUDE"]
+            lon = row["LONGITUDE"]
+
+            # Skip the occasional NaN that slipped past dropna
+            if math.isnan(lat) or math.isnan(lon):
+                continue
+
+            crashes.append({
+                "lat": float(lat),
+                "lon": float(lon),
+                "date": str(row.get("CRASH_DATE", "Unknown date")),
+                "injury": str(row.get("MOST_SEVERE_INJURY", "Unknown")),
+            })
+
+            # Stop once we've collected enough points
+            if len(crashes) >= max_points:
+                print(f"Loaded {len(crashes):,} crashes (limit reached).")
+                return crashes
+
+    print(f"Loaded {len(crashes):,} crashes.")
+    return crashes
+
+
+def build_map(crashes, output_path: Path):
+    """
+    Create a Folium map centered on the average crash location,
+    then drop a red marker for every crash inside a cluster so
+    the map stays readable when zoomed out.
+    """
+    if not crashes:
+        raise ValueError("No valid crash locations found — nothing to map.")
+
+    # Center the map on the middle of all the crashes
+    avg_lat = sum(c["lat"] for c in crashes) / len(crashes)
+    avg_lon = sum(c["lon"] for c in crashes) / len(crashes)
+
+    crash_map = folium.Map(location=[avg_lat, avg_lon], zoom_start=11)
+
+    # MarkerCluster groups nearby pins together so the map isn't overwhelming
+    cluster = MarkerCluster().add_to(crash_map)
+
+    print("Placing markers on the map ...")
+
+    for crash in crashes:
+        popup_html = f"<b>Date:</b> {crash['date']}<br><b>Severity:</b> {crash['injury']}"
+        folium.Marker(
+            location=[crash["lat"], crash["lon"]],
+            popup=folium.Popup(popup_html, max_width=300),
+            icon=folium.Icon(color="red", icon="car", prefix="fa"),
+        ).add_to(cluster)
+
+    crash_map.save(output_path)
+    print(f"Map saved to: {output_path.resolve()}")
+    return output_path
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Plot Chicago crash data on an interactive map.")
+    parser.add_argument("--csv",      default="map.csv",        help="Path to your crash CSV file (default: map.csv)")
+    parser.add_argument("--limit",    type=int, default=1000,   help="How many crashes to plot (default: 1000)")
+    parser.add_argument("--output",   default="crash_map.html", help="Name of the output HTML file (default: crash_map.html)")
+    parser.add_argument("--no-open",  action="store_true",      help="Don't automatically open the map in a browser")
+    return parser.parse_args()
+
+
+def main():
+    args = parse_args()
+
+    crashes  = load_crashes(Path(args.csv), args.limit)
+    build_map(crashes, Path(args.output))
+
+    if not args.no_open:
+        print("Opening map in your browser ...")
+        webbrowser.open(Path(args.output).resolve().as_uri())
+
+
+if __name__ == "__main__":
+    main()
