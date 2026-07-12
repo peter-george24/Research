@@ -1,0 +1,30 @@
+import pandas as pd
+import folium
+
+# Read the crash dataset
+crashes = pd.read_csv("crashDataset.csv", low_memory=False)
+
+# Keep only rows with usable coordinates
+crashes = crashes.dropna(subset=["LATITUDE", "LONGITUDE"]).copy()
+crashes["LATITUDE"] = pd.to_numeric(crashes["LATITUDE"], errors="coerce")
+crashes["LONGITUDE"] = pd.to_numeric(crashes["LONGITUDE"], errors="coerce")
+crashes = crashes.dropna(subset=["LATITUDE", "LONGITUDE"])
+
+# Create the map centered around the data
+center = [crashes["LATITUDE"].mean(), crashes["LONGITUDE"].mean()]
+m = folium.Map(location=center, zoom_start=11, tiles="cartodbpositron")
+
+# Add each crash as a simple point marker
+for _, row in crashes.iterrows():
+    folium.CircleMarker(
+        location=[row["LATITUDE"], row["LONGITUDE"]],
+        radius=2,
+        color="red",
+        fill=True,
+        fill_color="red",
+        fill_opacity=0.5,
+    ).add_to(m)
+
+# Save the map
+m.save("test1.html")
+print("Saved: test1.html")
